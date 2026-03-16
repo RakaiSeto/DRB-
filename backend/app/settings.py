@@ -119,6 +119,9 @@ AUTHENTICATION_BACKENDS = (
     "django.contrib.auth.backends.ModelBackend",
 )
 
+ADMIN_PANEL_USERNAME = os.getenv("ADMIN_PANEL_USERNAME", "")
+ADMIN_PANEL_PASSWORD = os.getenv("ADMIN_PANEL_PASSWORD", "")
+
 
 # ========================
 # JWT
