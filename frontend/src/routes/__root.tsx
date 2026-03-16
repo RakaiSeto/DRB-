@@ -1,5 +1,6 @@
 import { createRootRoute, Outlet } from "@tanstack/react-router"
 import { ErrorBoundary } from "react-error-boundary"
+import { AppShell } from "@/components/AppShell"
 import { CrashScreen } from "@/components/CrashScreen"
 
 export const Route = createRootRoute({
@@ -21,11 +22,11 @@ function RootError({ error }: { error: unknown }) {
 }
 
 function RootLayout() {
-    return (
-        <div className="min-h-screen">
-            <ErrorBoundary fallback={<CrashScreen />}>
-                <Outlet />
-            </ErrorBoundary>
-        </div>
-    )
+  return (
+    <AppShell>
+      <ErrorBoundary fallback={<CrashScreen />}>
+        <Outlet />
+      </ErrorBoundary>
+    </AppShell>
+  )
 }
