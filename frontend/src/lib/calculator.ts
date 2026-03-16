@@ -110,9 +110,9 @@ export function calculatePesangon(
     apresiasiPerusahaan
 
   const selectedOption =
-    manulifeOptions.find((option) => option.optionId === selectedManulifeOptionId) ??
-    manulifeOptions[0] ??
-    null
+    selectedManulifeOptionId === undefined || selectedManulifeOptionId === ""
+      ? null
+      : manulifeOptions.find((option) => option.optionId === selectedManulifeOptionId) ?? null
 
   const selectedManulifeNominal = selectedOption?.contributionNominal ?? 0
   const setelahManulife = Math.max(subtotalHak - selectedManulifeNominal, 0)
