@@ -9,9 +9,9 @@ import type {
 } from "@/lib/rule-types"
 
 export type RuleActions<TPayload> = {
-  add: (payload: TPayload) => void
-  update: (id: RuleId, payload: TPayload) => void
-  remove: (id: RuleId) => void
+  add: (payload: TPayload) => Promise<void>
+  update: (id: RuleId, payload: TPayload) => Promise<void>
+  remove: (id: RuleId) => Promise<void>
 }
 
 function normalizeRangeRules(rules: RangeRule[]): RangeRule[] {
@@ -28,9 +28,10 @@ function normalizeManulifeRules(rules: ManulifeRule[]): ManulifeRule[] {
   return rules.map((rule) => ({
     ...rule,
     id: String(rule.id),
-    startYear: Number(rule.startYear),
-    endYear: Number(rule.endYear),
-    contributionNominal: Number(rule.contributionNominal),
+    positionName: String(rule.positionName),
+    masaKerja: Number(rule.masaKerja),
+    minContributionNominal: Number(rule.minContributionNominal),
+    maxContributionNominal: Number(rule.maxContributionNominal),
   }))
 }
 
@@ -81,9 +82,9 @@ export function usePesangonRuleApi(): {
     data: query.data ?? [],
     isLoading: query.isLoading,
     actions: {
-      add: (payload) => addMutation.mutate(payload),
-      update: (id, payload) => updateMutation.mutate({ id, payload }),
-      remove: (id) => deleteMutation.mutate(id),
+      add: (payload) => addMutation.mutateAsync(payload),
+      update: (id, payload) => updateMutation.mutateAsync({ id, payload }),
+      remove: (id) => deleteMutation.mutateAsync(id),
     },
   }
 }
@@ -135,9 +136,9 @@ export function usePenghargaanRuleApi(): {
     data: query.data ?? [],
     isLoading: query.isLoading,
     actions: {
-      add: (payload) => addMutation.mutate(payload),
-      update: (id, payload) => updateMutation.mutate({ id, payload }),
-      remove: (id) => deleteMutation.mutate(id),
+      add: (payload) => addMutation.mutateAsync(payload),
+      update: (id, payload) => updateMutation.mutateAsync({ id, payload }),
+      remove: (id) => deleteMutation.mutateAsync(id),
     },
   }
 }
@@ -145,6 +146,8 @@ export function usePenghargaanRuleApi(): {
 export function useManulifeRuleApi(): {
   data: ManulifeRule[]
   actions: RuleActions<EditableManulifeRule>
+  importExcel: (file: File) => Promise<{ successCount: number; errorCount: number; errors: Array<{ row: number; message: string }> }>
+  downloadTemplate: () => Promise<void>
   isLoading: boolean
 } {
   const queryClient = useQueryClient()
@@ -188,10 +191,41 @@ export function useManulifeRuleApi(): {
   return {
     data: query.data ?? [],
     isLoading: query.isLoading,
+    importExcel: async (file) => {
+      const formData = new FormData()
+      formData.append("file", file)
+      const response = await api.post<{
+        successCount: number
+        errorCount: number
+        errors: Array<{ row: number; message: string }>
+      }>("/api/rules/manulife/import", formData, {
+        headers: {
+          "Content-Type": "multipart/form-data",
+        },
+      })
+      void queryClient.invalidateQueries({ queryKey })
+      return response.data
+    },
+    downloadTemplate: async () => {
+      const response = await api.get<Blob>("/api/rules/manulife/template", {
+        responseType: "blob",
+      })
+      const blob = new Blob([response.data], {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      })
+      const url = window.URL.createObjectURL(blob)
+      const anchor = document.createElement("a")
+      anchor.href = url
+      anchor.download = "manulife_template.xlsx"
+      document.body.appendChild(anchor)
+      anchor.click()
+      anchor.remove()
+      window.URL.revokeObjectURL(url)
+    },
     actions: {
-      add: (payload) => addMutation.mutate(payload),
-      update: (id, payload) => updateMutation.mutate({ id, payload }),
-      remove: (id) => deleteMutation.mutate(id),
+      add: (payload) => addMutation.mutateAsync(payload),
+      update: (id, payload) => updateMutation.mutateAsync({ id, payload }),
+      remove: (id) => deleteMutation.mutateAsync(id),
     },
   }
 }

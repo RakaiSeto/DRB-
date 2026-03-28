@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react"
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react"
 import { createFileRoute } from "@tanstack/react-router"
 import axios from "axios"
 import { api } from "@/api/client"
@@ -38,7 +38,10 @@ function AdminPage() {
   const [authError, setAuthError] = useState<string | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [activeTab, setActiveTab] = useState<AdminTab>("pesangon")
-  const isLoadingRules = pesangon.isLoading || penghargaan.isLoading || manulife.isLoading
+  const isLoadingRules =
+    pesangon.isLoading ||
+    penghargaan.isLoading ||
+    manulife.isLoading
 
   useEffect(() => {
     let isMounted = true
@@ -106,6 +109,12 @@ function AdminPage() {
       setPassword("")
       setAuthError(null)
     }
+  }
+
+  function handleUnauthorized() {
+    setAuthState("unauthenticated")
+    setAuthError("Sesi admin habis. Silakan login ulang.")
+    setPassword("")
   }
 
   if (authState === "checking") {
@@ -183,7 +192,13 @@ function AdminPage() {
       ) : null}
 
       {activeTab === "manulife" ? (
-        <ManulifeRuleSection rules={manulife.data} actions={manulife.actions} />
+        <ManulifeRuleSection
+          rules={manulife.data}
+          actions={manulife.actions}
+          importExcel={manulife.importExcel}
+          downloadTemplate={manulife.downloadTemplate}
+          onUnauthorized={handleUnauthorized}
+        />
       ) : null}
 
       {isLoadingRules ? (
@@ -244,6 +259,202 @@ function AdminLoginWall({
         </form>
       </CardContent>
     </Card>
+  )
+}
+
+function isUnauthorizedError(error: unknown) {
+  return axios.isAxiosError(error) && error.response?.status === 401
+}
+
+function getApiErrorMessage(error: unknown, fallbackMessage: string) {
+  if (axios.isAxiosError(error)) {
+    const message = error.response?.data?.message
+    if (typeof message === "string" && message.trim() !== "") {
+      return message
+    }
+  }
+
+  return fallbackMessage
+}
+
+function ExcelImportCard({
+  title,
+  helper,
+  isImporting,
+  isDownloadingTemplate,
+  importError,
+  importSummary,
+  onImport,
+  onDownloadTemplate,
+}: {
+  title: string
+  helper: string
+  isImporting: boolean
+  isDownloadingTemplate: boolean
+  importError: string | null
+  importSummary: { successCount: number; errorCount: number; errors: Array<{ row: number; message: string }> } | null
+  onImport: (file: File) => void
+  onDownloadTemplate: () => void
+}) {
+  const [isDragOver, setIsDragOver] = useState(false)
+  const [selectedFileName, setSelectedFileName] = useState<string | null>(null)
+  const [pendingFile, setPendingFile] = useState<File | null>(null)
+  const [confirmOpen, setConfirmOpen] = useState(false)
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
+
+  function handlePickFile(file: File) {
+    setSelectedFileName(file.name)
+    setPendingFile(file)
+    setConfirmOpen(true)
+  }
+
+  function formatFileSize(bytes: number) {
+    if (bytes < 1024) {
+      return `${bytes} B`
+    }
+
+    if (bytes < 1024 * 1024) {
+      return `${(bytes / 1024).toFixed(1)} KB`
+    }
+
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+  }
+
+  return (
+    <div className="rounded-xl border border-[var(--border)] bg-[var(--muted)]/30 p-4">
+      <div className="mb-3 flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
+        <div>
+          <p className="text-sm font-semibold text-slate-800">{title}</p>
+          <p className="text-xs text-[var(--muted-foreground)]">{helper}</p>
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          className="h-9 px-3"
+          disabled={isDownloadingTemplate}
+          onClick={onDownloadTemplate}
+        >
+          Download Template
+        </Button>
+      </div>
+
+      <div
+        className={`rounded-xl border-2 border-dashed p-6 text-center transition ${
+          isDragOver
+            ? "border-[var(--primary)] bg-white"
+            : "border-[var(--border)] bg-white/70"
+        }`}
+        onDragOver={(event) => {
+          event.preventDefault()
+          setIsDragOver(true)
+        }}
+        onDragLeave={(event) => {
+          event.preventDefault()
+          setIsDragOver(false)
+        }}
+        onDrop={(event) => {
+          event.preventDefault()
+          setIsDragOver(false)
+          const file = event.dataTransfer.files?.[0]
+          if (!file) {
+            return
+          }
+          handlePickFile(file)
+        }}
+      >
+        <p className="text-sm font-medium text-slate-800">Drag & drop file `.xlsx` di sini</p>
+        <p className="mt-1 text-xs text-[var(--muted-foreground)]">atau pilih file dari perangkat</p>
+        <div className="mt-3 flex justify-center">
+          <Button
+            type="button"
+            variant="outline"
+            className="h-9 px-4"
+            disabled={isImporting}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            Browse File Excel
+          </Button>
+        </div>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".xlsx"
+          className="hidden"
+          onChange={(event) => {
+            const file = event.target.files?.[0]
+            if (!file) {
+              return
+            }
+            handlePickFile(file)
+            event.target.value = ""
+          }}
+        />
+        {selectedFileName ? (
+          <p className="mt-2 text-xs text-slate-600">
+            File dipilih: <span className="font-medium">{selectedFileName}</span>
+          </p>
+        ) : null}
+      </div>
+
+      {importError ? <p className="mt-2 text-sm text-red-600">{importError}</p> : null}
+      {importSummary ? (
+        <div className="mt-2 space-y-1 text-sm text-slate-700">
+          <p>Sukses: {importSummary.successCount}</p>
+          <p>Gagal: {importSummary.errorCount}</p>
+          {importSummary.errors.slice(0, 5).map((item) => (
+            <p key={`${item.row}-${item.message}`} className="text-xs text-red-600">
+              Baris {item.row}: {item.message}
+            </p>
+          ))}
+        </div>
+      ) : null}
+
+      <Modal
+        open={confirmOpen}
+        title="Konfirmasi Upload Excel"
+        onClose={() => {
+          if (isImporting) {
+            return
+          }
+          setConfirmOpen(false)
+        }}
+      >
+        <div className="space-y-3">
+          <p className="text-sm text-slate-700">Pastikan file yang dipilih sudah benar sebelum di-upload.</p>
+          {pendingFile ? (
+            <div className="rounded-lg border border-[var(--border)] bg-slate-50 p-3 text-sm text-slate-700">
+              <p>
+                Nama file: <span className="font-medium">{pendingFile.name}</span>
+              </p>
+              <p>Ukuran: {formatFileSize(pendingFile.size)}</p>
+            </div>
+          ) : null}
+          <div className="flex justify-end gap-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={isImporting}
+              onClick={() => setConfirmOpen(false)}
+            >
+              Batal
+            </Button>
+            <Button
+              type="button"
+              disabled={isImporting || pendingFile === null}
+              onClick={() => {
+                if (!pendingFile) {
+                  return
+                }
+                onImport(pendingFile)
+                setConfirmOpen(false)
+              }}
+            >
+              {isImporting ? "Mengunggah..." : "Ya, Upload"}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+    </div>
   )
 }
 
@@ -467,28 +678,112 @@ function RangeRuleModal({
 function ManulifeRuleSection({
   rules,
   actions,
+  importExcel,
+  downloadTemplate,
+  onUnauthorized,
 }: {
   rules: ManulifeRule[]
   actions: RuleActions<EditableManulifeRule>
+  importExcel: (file: File) => Promise<{
+    successCount: number
+    errorCount: number
+    errors: Array<{ row: number; message: string }>
+  }>
+  downloadTemplate: () => Promise<void>
+  onUnauthorized: () => void
 }) {
   const [modalOpen, setModalOpen] = useState(false)
   const [editingId, setEditingId] = useState<RuleId | null>(null)
+  const [importSummary, setImportSummary] = useState<{
+    successCount: number
+    errorCount: number
+    errors: Array<{ row: number; message: string }>
+  } | null>(null)
+  const [importError, setImportError] = useState<string | null>(null)
+  const [isImporting, setIsImporting] = useState(false)
+  const [isDownloadingTemplate, setIsDownloadingTemplate] = useState(false)
+  const [actionError, setActionError] = useState<string | null>(null)
   const editingRule = rules.find((rule) => rule.id === editingId) ?? null
   const sortedRules = useMemo(
     () =>
       [...rules].sort((a, b) => {
-        if (a.startYear !== b.startYear) {
-          return a.startYear - b.startYear
+        if (a.positionName !== b.positionName) {
+          return a.positionName.localeCompare(b.positionName)
         }
 
-        if (a.endYear !== b.endYear) {
-          return a.endYear - b.endYear
-        }
-
-        return a.optionName.localeCompare(b.optionName)
+        return a.masaKerja - b.masaKerja
       }),
     [rules],
   )
+
+  async function handleImportFile(file: File) {
+    if (!file.name.toLowerCase().endsWith(".xlsx")) {
+      setImportError("Format file harus .xlsx")
+      setImportSummary(null)
+      return
+    }
+
+    setIsImporting(true)
+    setImportError(null)
+
+    try {
+      const result = await importExcel(file)
+      setImportSummary(result)
+    } catch (error) {
+      if (isUnauthorizedError(error)) {
+        onUnauthorized()
+        return
+      }
+      setImportError(getApiErrorMessage(error, "Import gagal. Pastikan file dan format sesuai."))
+      setImportSummary(null)
+    } finally {
+      setIsImporting(false)
+    }
+  }
+
+  async function handleDownloadTemplate() {
+    setIsDownloadingTemplate(true)
+    setImportError(null)
+
+    try {
+      await downloadTemplate()
+    } catch (error) {
+      setImportError(getApiErrorMessage(error, "Gagal mengunduh template. Silakan coba lagi."))
+    } finally {
+      setIsDownloadingTemplate(false)
+    }
+  }
+
+  async function handleRemoveRule(ruleId: RuleId) {
+    setActionError(null)
+    try {
+      await actions.remove(ruleId)
+    } catch (error) {
+      if (isUnauthorizedError(error)) {
+        onUnauthorized()
+        return
+      }
+      setActionError(getApiErrorMessage(error, "Gagal menghapus rule."))
+    }
+  }
+
+  async function handleSubmitRule(payload: EditableManulifeRule) {
+    setActionError(null)
+    try {
+      if (editingRule) {
+        await actions.update(editingRule.id, payload)
+      } else {
+        await actions.add(payload)
+      }
+      setModalOpen(false)
+    } catch (error) {
+      if (isUnauthorizedError(error)) {
+        onUnauthorized()
+        return
+      }
+      setActionError(getApiErrorMessage(error, "Gagal menyimpan rule Manulife."))
+    }
+  }
 
   return (
     <Card>
@@ -501,28 +796,45 @@ function ManulifeRuleSection({
             setModalOpen(true)
           }}
         >
-          Tambah Opsi
+          Tambah Rule
         </Button>
       </CardHeader>
-      <CardContent>
+      <CardContent className="space-y-4">
+        <ExcelImportCard
+          title="Import Rule Manulife"
+          helper="Gunakan format matrix dari TEMPLATE_MANULIFE.xlsx (POSISI x MASA KERJA Min/Max)."
+          isImporting={isImporting}
+          isDownloadingTemplate={isDownloadingTemplate}
+          importError={importError}
+          importSummary={importSummary}
+          onImport={(file) => {
+            void handleImportFile(file)
+          }}
+          onDownloadTemplate={() => {
+            void handleDownloadTemplate()
+          }}
+        />
+
+        {actionError ? <p className="text-sm text-red-600">{actionError}</p> : null}
+
         <div className="overflow-x-auto rounded-lg border border-[var(--border)]">
           <table className="min-w-full divide-y divide-[var(--border)] text-sm">
             <thead className="bg-[var(--muted)] text-left text-slate-700">
               <tr>
-                <th className="px-4 py-3 font-semibold">Start Year</th>
-                <th className="px-4 py-3 font-semibold">End Year</th>
-                <th className="px-4 py-3 font-semibold">Option Name</th>
-                <th className="px-4 py-3 font-semibold">Contribution Nominal</th>
+                <th className="px-4 py-3 font-semibold">Jabatan</th>
+                <th className="px-4 py-3 font-semibold">Masa Kerja</th>
+                <th className="px-4 py-3 font-semibold">Min Nominal</th>
+                <th className="px-4 py-3 font-semibold">Max Nominal</th>
                 <th className="px-4 py-3 text-right font-semibold">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border)] bg-white">
               {sortedRules.map((rule) => (
                 <tr key={rule.id}>
-                  <td className="px-4 py-3">{rule.startYear}</td>
-                  <td className="px-4 py-3">{rule.endYear}</td>
-                  <td className="px-4 py-3">{rule.optionName}</td>
-                  <td className="px-4 py-3">{formatCurrency(rule.contributionNominal)}</td>
+                  <td className="px-4 py-3">{rule.positionName}</td>
+                  <td className="px-4 py-3">{rule.masaKerja}</td>
+                  <td className="px-4 py-3">{formatCurrency(rule.minContributionNominal)}</td>
+                  <td className="px-4 py-3">{formatCurrency(rule.maxContributionNominal)}</td>
                   <td className="px-4 py-3">
                     <div className="flex justify-end gap-2">
                       <Button
@@ -540,7 +852,9 @@ function ManulifeRuleSection({
                         type="button"
                         variant="danger"
                         className="h-8 px-3"
-                        onClick={() => actions.remove(rule.id)}
+                        onClick={() => {
+                          void handleRemoveRule(rule.id)
+                        }}
                       >
                         Hapus
                       </Button>
@@ -558,12 +872,7 @@ function ManulifeRuleSection({
         initialRule={editingRule}
         onClose={() => setModalOpen(false)}
         onSubmit={(payload) => {
-          if (editingRule) {
-            actions.update(editingRule.id, payload)
-          } else {
-            actions.add(payload)
-          }
-          setModalOpen(false)
+          void handleSubmitRule(payload)
         }}
       />
     </Card>
@@ -582,19 +891,19 @@ function ManulifeRuleModal({
   onSubmit: (payload: EditableManulifeRule) => void
 }) {
   const [formData, setFormData] = useState({
-    startYear: String(initialRule?.startYear ?? 0),
-    endYear: String(initialRule?.endYear ?? 1),
-    optionName: initialRule?.optionName ?? "",
-    contributionNominal: String(initialRule?.contributionNominal ?? 0),
+    positionName: initialRule?.positionName ?? "",
+    masaKerja: String(initialRule?.masaKerja ?? 0),
+    minContributionNominal: String(initialRule?.minContributionNominal ?? 0),
+    maxContributionNominal: String(initialRule?.maxContributionNominal ?? 0),
   })
   const [formError, setFormError] = useState<string | null>(null)
 
   useEffect(() => {
     setFormData({
-      startYear: String(initialRule?.startYear ?? 0),
-      endYear: String(initialRule?.endYear ?? 1),
-      optionName: initialRule?.optionName ?? "",
-      contributionNominal: String(initialRule?.contributionNominal ?? 0),
+      positionName: initialRule?.positionName ?? "",
+      masaKerja: String(initialRule?.masaKerja ?? 0),
+      minContributionNominal: String(initialRule?.minContributionNominal ?? 0),
+      maxContributionNominal: String(initialRule?.maxContributionNominal ?? 0),
     })
     setFormError(null)
   }, [initialRule, open])
@@ -611,87 +920,93 @@ function ManulifeRuleModal({
           event.preventDefault()
 
           if (
-            formData.startYear.trim() === "" ||
-            formData.endYear.trim() === "" ||
-            formData.contributionNominal.trim() === ""
+            formData.positionName.trim() === "" ||
+            formData.masaKerja.trim() === "" ||
+            formData.minContributionNominal.trim() === "" ||
+            formData.maxContributionNominal.trim() === ""
           ) {
             setFormError("Semua field angka wajib diisi.")
             return
           }
 
-          const startYear = Number(formData.startYear)
-          const endYear = Number(formData.endYear)
-          const contributionNominal = Number(formData.contributionNominal)
+          const masaKerja = Number(formData.masaKerja)
+          const minContributionNominal = Number(formData.minContributionNominal)
+          const maxContributionNominal = Number(formData.maxContributionNominal)
 
           if (
-            Number.isNaN(startYear) ||
-            Number.isNaN(endYear) ||
-            Number.isNaN(contributionNominal)
+            Number.isNaN(masaKerja) ||
+            Number.isNaN(minContributionNominal) ||
+            Number.isNaN(maxContributionNominal)
           ) {
             setFormError("Nilai angka tidak valid.")
             return
           }
 
+          if (minContributionNominal > maxContributionNominal) {
+            setFormError("Min nominal tidak boleh lebih besar dari max nominal.")
+            return
+          }
+
           setFormError(null)
           onSubmit({
-            startYear,
-            endYear,
-            optionName: formData.optionName,
-            contributionNominal,
+            positionName: formData.positionName.trim(),
+            masaKerja,
+            minContributionNominal,
+            maxContributionNominal,
           })
         }}
       >
         <label className="flex flex-col gap-1">
-          <span className="text-sm font-medium">Start Year</span>
+          <span className="text-sm font-medium">Jabatan</span>
+          <Input
+            value={formData.positionName}
+            onChange={(event) => {
+              setFormError(null)
+              setFormData((prev) => ({ ...prev, positionName: event.target.value }))
+            }}
+          />
+        </label>
+        <label className="flex flex-col gap-1">
+          <span className="text-sm font-medium">Masa Kerja</span>
           <Input
             type="number"
             min={0}
             step="1"
-            value={formData.startYear}
+            value={formData.masaKerja}
             onChange={(event) => {
               setFormError(null)
               setFormData((prev) => ({
                 ...prev,
-                startYear: event.target.value,
+                masaKerja: event.target.value,
               }))
             }}
           />
         </label>
         <label className="flex flex-col gap-1">
-          <span className="text-sm font-medium">End Year</span>
+          <span className="text-sm font-medium">Min Contribution Nominal (Rp)</span>
           <Input
             type="number"
             min={0}
             step="1"
-            value={formData.endYear}
+            value={formData.minContributionNominal}
             onChange={(event) => {
               setFormError(null)
-              setFormData((prev) => ({ ...prev, endYear: event.target.value }))
+              setFormData((prev) => ({ ...prev, minContributionNominal: event.target.value }))
             }}
           />
         </label>
         <label className="flex flex-col gap-1">
-          <span className="text-sm font-medium">Option Name</span>
-          <Input
-            value={formData.optionName}
-            onChange={(event) => {
-              setFormError(null)
-              setFormData((prev) => ({ ...prev, optionName: event.target.value }))
-            }}
-          />
-        </label>
-        <label className="flex flex-col gap-1">
-          <span className="text-sm font-medium">Contribution Nominal (Rp)</span>
+          <span className="text-sm font-medium">Max Contribution Nominal (Rp)</span>
           <Input
             type="number"
             min={0}
             step="any"
-            value={formData.contributionNominal}
+            value={formData.maxContributionNominal}
             onChange={(event) => {
               setFormError(null)
               setFormData((prev) => ({
                 ...prev,
-                contributionNominal: event.target.value,
+                maxContributionNominal: event.target.value,
               }))
             }}
           />

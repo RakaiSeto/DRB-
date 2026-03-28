@@ -1,26 +1,35 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { useForm } from "@tanstack/react-form"
 import { createFileRoute } from "@tanstack/react-router"
-import { useManulifeRuleApi, usePenghargaanRuleApi, usePesangonRuleApi } from "@/api/rules"
+import {
+  useManulifeRuleApi,
+  usePenghargaanRuleApi,
+  usePesangonRuleApi,
+} from "@/api/rules"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
-import {
-  calculatePesangon,
-  formatCurrency,
-  getUpah,
-} from "@/lib/calculator"
-import type { CalculatorResult, RangeRule } from "@/lib/rule-types"
+import { calculatePesangon, formatCurrency, getUpah } from "@/lib/calculator"
+import type { CalculatorInput, CalculatorResult, RangeRule } from "@/lib/rule-types"
 
 export const Route = createFileRoute("/pesangon")({
   component: PesangonPage,
 })
 
 type FormValues = {
-  upahPokok: number
-  tunjanganJabatan: number
-  tunjanganMasaKerja: number
-  masaKerja: number
+  upahPokok: number | null
+  tunjanganJabatan: number | null
+  tunjanganMasaKerja: number | null
+  masaKerja: number | null
+  jabatan: string
+}
+
+const defaultFormValues: FormValues = {
+  upahPokok: null,
+  tunjanganJabatan: null,
+  tunjanganMasaKerja: null,
+  masaKerja: null,
+  jabatan: "",
 }
 
 const rupiahInputFormatter = new Intl.NumberFormat("id-ID", {
@@ -35,26 +44,51 @@ function PesangonPage() {
   const penghargaanRules = penghargaanRuleApi.data
   const manulifeRules = manulifeRuleApi.data
   const [result, setResult] = useState<CalculatorResult | null>(null)
-  const [submittedValues, setSubmittedValues] = useState<FormValues | null>(null)
-  const [selectedManulifeOptionId, setSelectedManulifeOptionId] = useState("")
+  const [submittedValues, setSubmittedValues] = useState<CalculatorInput | null>(null)
+  const [selectedManulifeNominal, setSelectedManulifeNominal] = useState(0)
+  const [submitError, setSubmitError] = useState<string | null>(null)
 
   const isLoadingRules =
-    pesangonRuleApi.isLoading || penghargaanRuleApi.isLoading || manulifeRuleApi.isLoading
+    pesangonRuleApi.isLoading ||
+    penghargaanRuleApi.isLoading ||
+    manulifeRuleApi.isLoading
 
-  const form = useForm({
-    defaultValues: {
-      upahPokok: 0,
-      tunjanganJabatan: 0,
-      tunjanganMasaKerja: 0,
-      masaKerja: 4,
-    },
+  const form = useForm<FormValues>({
+    defaultValues: defaultFormValues,
     onSubmit: ({ value }) => {
-      setSubmittedValues(value)
-      setSelectedManulifeOptionId("")
+      const parsedInput = parseCalculatorInput(value)
+      if (parsedInput === null) {
+        setSubmitError("Semua field wajib diisi sebelum menghitung pesangon.")
+        return
+      }
+
+      setSubmitError(null)
+      const initialResult = calculatePesangon(
+        parsedInput,
+        pesangonRules,
+        penghargaanRules,
+        manulifeRules,
+        0,
+      )
+      const initialManulife = initialResult.manulifeRange?.minContributionNominal ?? 0
+
+      setSubmittedValues(parsedInput)
+      setSelectedManulifeNominal(initialManulife)
+      setResult(
+        calculatePesangon(
+          parsedInput,
+          pesangonRules,
+          penghargaanRules,
+          manulifeRules,
+          initialManulife,
+        ),
+      )
     },
   })
 
-  useEffect(() => {
+  const handleChangeManulifeNominal = (value: number) => {
+    setSelectedManulifeNominal(value)
+
     if (submittedValues === null) {
       return
     }
@@ -65,19 +99,27 @@ function PesangonPage() {
         pesangonRules,
         penghargaanRules,
         manulifeRules,
-        selectedManulifeOptionId,
+        value,
       ),
     )
-  }, [
-    manulifeRules,
-    penghargaanRules,
-    pesangonRules,
-    selectedManulifeOptionId,
-    submittedValues,
-  ])
+  }
+
+  const handleClearData = () => {
+    form.reset(defaultFormValues)
+    setResult(null)
+    setSubmittedValues(null)
+    setSelectedManulifeNominal(0)
+    setSubmitError(null)
+  }
 
   const values = form.useStore((state) => state.values)
-  const upahPreview = getUpah(values)
+  const upahPreview = getUpah({
+    upahPokok: values.upahPokok ?? 0,
+    tunjanganJabatan: values.tunjanganJabatan ?? 0,
+    tunjanganMasaKerja: values.tunjanganMasaKerja ?? 0,
+    masaKerja: values.masaKerja ?? 0,
+    jabatan: values.jabatan,
+  })
 
   const pesangonRulePreview = useMemo(
     () => getRangeRuleByMasaKerja(pesangonRules, values.masaKerja),
@@ -87,6 +129,14 @@ function PesangonPage() {
   const penghargaanRulePreview = useMemo(
     () => getRangeRuleByMasaKerja(penghargaanRules, values.masaKerja),
     [penghargaanRules, values.masaKerja],
+  )
+
+  const jabatanOptions = useMemo(
+    () =>
+      [...new Set(manulifeRules.map((item) => item.positionName))].sort((a, b) =>
+        a.localeCompare(b),
+      ),
+    [manulifeRules],
   )
 
   const klasifikasiHakRows = [
@@ -109,106 +159,164 @@ function PesangonPage() {
   ]
 
   return (
-    <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
-      <Card>
-        <CardHeader>
-          <CardTitle>Kalkulator Pesangon</CardTitle>
-        </CardHeader>
-        <CardContent>
-          {isLoadingRules ? (
-            <p className="text-sm text-[var(--muted-foreground)]">Memuat rule perhitungan...</p>
-          ) : null}
-          <form
-            className="space-y-6"
-            onSubmit={(event) => {
-              event.preventDefault()
-              event.stopPropagation()
-              void form.handleSubmit()
-            }}
-          >
-            <section className="space-y-4 rounded-lg border border-[var(--border)] bg-white p-4">
-              <p className="text-sm font-semibold text-slate-800">Komponen Pembentuk Upah</p>
-              <div className="grid gap-4 md:grid-cols-2">
-                <div className="md:col-span-2">
-                  <FormNumberField form={form} name="upahPokok" label="Upah Pokok" format="rupiah" />
+    <section className="relative mx-auto w-full max-w-4xl">
+      <div className="flex min-w-0 flex-col gap-6">
+        <Card>
+          <CardHeader>
+            <CardTitle>Kalkulator Pesangon</CardTitle>
+          </CardHeader>
+          <CardContent>
+            {isLoadingRules ? (
+              <p className="text-sm text-[var(--muted-foreground)]">Memuat rule perhitungan...</p>
+            ) : null}
+            <form
+              className="space-y-6"
+              onSubmit={(event) => {
+                event.preventDefault()
+                event.stopPropagation()
+                void form.handleSubmit()
+              }}
+            >
+              <section className="space-y-4 rounded-lg border border-[var(--border)] bg-white p-4">
+                <p className="text-sm font-semibold text-slate-800">Komponen Pembentuk Upah</p>
+                <p className="text-xs text-[var(--muted-foreground)]">
+                  <span className="text-red-600">*</span> wajib diisi
+                </p>
+                <div className="grid gap-4 md:grid-cols-2">
+                  <div className="md:col-span-2">
+                    <FormNumberField form={form} name="upahPokok" label="Upah Pokok" format="rupiah" required />
+                  </div>
+                  <FormNumberField
+                    form={form}
+                    name="tunjanganJabatan"
+                    label="Tunjangan Jabatan (Subordinat)"
+                    format="rupiah"
+                    required
+                  />
+                  <FormNumberField
+                    form={form}
+                    name="tunjanganMasaKerja"
+                    label="Tunjangan Masa Kerja"
+                    format="rupiah"
+                    required
+                  />
+                  <div className="md:col-span-2">
+                    <ReadOnlyField
+                      label="Upah (Upah Pokok + Tunjangan Jabatan+Tunjangan Masa Kerja)"
+                      value={formatCurrency(upahPreview)}
+                    />
+                  </div>
                 </div>
-                <FormNumberField
-                  form={form}
-                  name="tunjanganJabatan"
-                  label="Tunjangan Jabatan (Subordinat)"
-                  format="rupiah"
-                />
-                <FormNumberField
-                  form={form}
-                  name="tunjanganMasaKerja"
-                  label="Tunjangan Masa Kerja"
-                  format="rupiah"
-                />
-                <div className="md:col-span-2">
-                  <ReadOnlyField
-                    label="Upah (Upah Pokok + Tunjangan Jabatan+Tunjangan Masa Kerja)"
-                    value={formatCurrency(upahPreview)}
+              </section>
+
+              <section className="space-y-4 rounded-lg border border-[var(--border)] bg-white p-4">
+                <p className="text-sm font-semibold text-slate-800">Masa Kerja dan Klasifikasi Hak</p>
+                <div className="grid gap-4 md:grid-cols-2">
+                  <FormNumberField form={form} name="masaKerja" label="Masa Kerja (tahun)" required />
+                  <FormTextField
+                    form={form}
+                    name="jabatan"
+                    label="Jabatan"
+                    options={jabatanOptions}
+                    required
                   />
                 </div>
-              </div>
-            </section>
-
-            <section className="space-y-4 rounded-lg border border-[var(--border)] bg-white p-4">
-              <p className="text-sm font-semibold text-slate-800">Masa Kerja dan Klasifikasi Hak</p>
-              <div className="grid gap-4 md:grid-cols-2">
-                <FormNumberField form={form} name="masaKerja" label="Masa Kerja (tahun)" />
-              </div>
-              <div className="overflow-x-auto rounded-lg border border-[var(--border)]">
-                <table className="min-w-full divide-y divide-[var(--border)] text-sm">
-                  <thead className="bg-[var(--muted)] text-left text-slate-700">
-                    <tr>
-                      <th className="px-4 py-3 font-semibold">Uraian</th>
-                      <th className="px-4 py-3 font-semibold">Klasifikasi</th>
-                      <th className="px-4 py-3 font-semibold">Hak</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[var(--border)] bg-white">
-                    {klasifikasiHakRows.map((row) => (
-                      <tr key={row.uraian}>
-                        <td className="px-4 py-3 font-medium text-slate-800">{row.uraian}</td>
-                        <td className="px-4 py-3 text-slate-700">{row.klasifikasi}</td>
-                        <td className="px-4 py-3 text-slate-800">{row.hak}</td>
+                <div className="overflow-x-auto rounded-lg border border-[var(--border)]">
+                  <table className="min-w-full divide-y divide-[var(--border)] text-sm">
+                    <thead className="bg-[var(--muted)] text-left text-slate-700">
+                      <tr>
+                        <th className="px-4 py-3 font-semibold">Uraian</th>
+                        <th className="px-4 py-3 font-semibold">Klasifikasi</th>
+                        <th className="px-4 py-3 font-semibold">Hak</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--border)] bg-white">
+                      {klasifikasiHakRows.map((row) => (
+                        <tr key={row.uraian}>
+                          <td className="px-4 py-3 font-medium text-slate-800">{row.uraian}</td>
+                          <td className="px-4 py-3 text-slate-700">{row.klasifikasi}</td>
+                          <td className="px-4 py-3 text-slate-800">{row.hak}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
+              <div>
+                <p className="mb-2 text-base text-slate-700">
+                  apabila data sudah sesuai silahkan klik tombol dibawah ini
+                </p>
+                {submitError ? <p className="mb-2 text-sm text-red-600">{submitError}</p> : null}
+                <Button type="submit" disabled={isLoadingRules}>
+                  Hitung Pesangon
+                </Button>
               </div>
-            </section>
+            </form>
+          </CardContent>
+        </Card>
 
-            <div>
-              <p className="mb-2 text-base text-slate-700">
-                apabila data sudah sesuai silahkan klik tombol dibawah ini
-              </p>
-              <Button type="submit" disabled={isLoadingRules}>
-                Hitung Pesangon
-              </Button>
-            </div>
-          </form>
-        </CardContent>
-      </Card>
+        {result ? (
+          <ResultSection
+            result={result}
+            jabatan={submittedValues?.jabatan ?? ""}
+            masaKerja={submittedValues?.masaKerja ?? 0}
+            selectedManulifeNominal={selectedManulifeNominal}
+            onChangeManulifeNominal={handleChangeManulifeNominal}
+            onClearData={handleClearData}
+          />
+        ) : null}
+      </div>
 
-      {result ? (
-        <ResultSection
-          result={result}
-          selectedManulifeOptionId={selectedManulifeOptionId}
-          onSelectManulifeOption={setSelectedManulifeOptionId}
-        />
-      ) : null}
-    </div>
+      <aside className="absolute left-full top-0 ml-6 hidden w-[320px] xl:block">
+        <div className="sticky top-24 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 shadow-sm">
+          <p className="text-sm font-semibold text-amber-900">Informasi</p>
+          <p className="mt-1 text-xs leading-relaxed text-amber-800">
+            Pertanyaan lebih lanjut silakan hubungi section HR.
+          </p>
+        </div>
+      </aside>
+
+      <aside className="mt-6 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 shadow-sm xl:hidden">
+        <p className="text-sm font-semibold text-amber-900">Informasi</p>
+        <p className="mt-1 text-xs leading-relaxed text-amber-800">
+          Pertanyaan lebih lanjut silakan hubungi section HR.
+        </p>
+      </aside>
+    </section>
   )
 }
 
-function getRangeRuleByMasaKerja(rules: RangeRule[], masaKerja: number): RangeRule | null {
+function getRangeRuleByMasaKerja(rules: RangeRule[], masaKerja: number | null): RangeRule | null {
+  if (masaKerja === null) {
+    return null
+  }
+
   return (
     rules.find(
       (rule) => rule.startYear <= masaKerja && masaKerja < rule.endYear,
     ) ?? null
   )
+}
+
+function parseCalculatorInput(value: FormValues) {
+  if (
+    value.upahPokok === null ||
+    value.tunjanganJabatan === null ||
+    value.tunjanganMasaKerja === null ||
+    value.masaKerja === null ||
+    value.jabatan.trim() === ""
+  ) {
+    return null
+  }
+
+  return {
+    upahPokok: value.upahPokok,
+    tunjanganJabatan: value.tunjanganJabatan,
+    tunjanganMasaKerja: value.tunjanganMasaKerja,
+    masaKerja: value.masaKerja,
+    jabatan: value.jabatan,
+  }
 }
 
 function formatRangeClassification(rule: RangeRule | null) {
@@ -236,25 +344,30 @@ function FormNumberField({
   name,
   label,
   format = "number",
+  required = false,
 }: {
   form: ReturnType<typeof useForm<FormValues>>
-  name: keyof FormValues
+  name: "upahPokok" | "tunjanganJabatan" | "tunjanganMasaKerja" | "masaKerja"
   label: string
   format?: "number" | "rupiah"
+  required?: boolean
 }) {
   return (
     <form.Field name={name}>
       {(field) => (
         <label className="flex flex-col gap-2">
-          <span className="text-sm font-medium text-slate-700">{label}</span>
+          <span className="text-sm font-medium text-slate-700">
+            {label}
+            {required ? <span className="ml-1 text-red-600">*</span> : null}
+          </span>
           {format === "rupiah" ? (
             <CurrencyInput
-              value={Number(field.state.value) || 0}
+              value={field.state.value}
               onValueChange={(nextValue) => field.handleChange(nextValue)}
             />
           ) : (
             <NumberInput
-              value={Number(field.state.value) || 0}
+              value={field.state.value}
               onValueChange={(nextValue) => field.handleChange(nextValue)}
             />
           )}
@@ -264,16 +377,122 @@ function FormNumberField({
   )
 }
 
-function NumberInput({ value, onValueChange }: { value: number; onValueChange: (value: number) => void }) {
-  const [draft, setDraft] = useState(String(value))
+function FormTextField({
+  form,
+  name,
+  label,
+  options,
+  required = false,
+}: {
+  form: ReturnType<typeof useForm<FormValues>>
+  name: "jabatan"
+  label: string
+  options: string[]
+  required?: boolean
+}) {
+  return (
+    <form.Field name={name}>
+      {(field) => (
+        <label className="flex flex-col gap-2">
+          <span className="text-sm font-medium text-slate-700">
+            {label}
+            {required ? <span className="ml-1 text-red-600">*</span> : null}
+          </span>
+          <SearchableJabatanCombobox
+            options={options}
+            value={field.state.value}
+            onChange={(nextValue) => field.handleChange(nextValue)}
+          />
+        </label>
+      )}
+    </form.Field>
+  )
+}
+
+function SearchableJabatanCombobox({
+  options,
+  value,
+  onChange,
+}: {
+  options: string[]
+  value: string
+  onChange: (value: string) => void
+}) {
+  const [isOpen, setIsOpen] = useState(false)
+  const [query, setQuery] = useState(value)
+  const rootRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
-    if (draft === "") {
-      return
+    setQuery(value)
+  }, [value])
+
+  useEffect(() => {
+    function handleOutsideClick(event: MouseEvent) {
+      if (!rootRef.current?.contains(event.target as Node)) {
+        setIsOpen(false)
+      }
     }
 
-    setDraft(String(value))
-  }, [draft, value])
+    document.addEventListener("mousedown", handleOutsideClick)
+    return () => document.removeEventListener("mousedown", handleOutsideClick)
+  }, [])
+
+  const filteredOptions = useMemo(() => {
+    const normalizedQuery = query.trim().toLowerCase()
+    if (normalizedQuery === "") {
+      return options
+    }
+
+    return options.filter((option) => option.toLowerCase().includes(normalizedQuery))
+  }, [options, query])
+
+  return (
+    <div ref={rootRef} className="relative">
+      <Input
+        value={query}
+        placeholder="Cari dan pilih jabatan"
+        autoComplete="off"
+        onFocus={() => setIsOpen(true)}
+        onChange={(event) => {
+          const nextValue = event.target.value
+          setQuery(nextValue)
+          onChange(nextValue)
+          setIsOpen(true)
+        }}
+      />
+
+      {isOpen ? (
+        <div className="absolute z-20 mt-1 max-h-52 w-full overflow-auto rounded-md border border-[var(--input)] bg-white shadow-lg">
+          {filteredOptions.length === 0 ? (
+            <p className="px-3 py-2 text-sm text-[var(--muted-foreground)]">Jabatan tidak ditemukan</p>
+          ) : (
+            filteredOptions.map((option) => (
+              <button
+                key={option}
+                type="button"
+                className="block w-full px-3 py-2 text-left text-sm text-slate-700 transition hover:bg-slate-100"
+                onClick={() => {
+                  setQuery(option)
+                  onChange(option)
+                  setIsOpen(false)
+                }}
+              >
+                {option}
+              </button>
+            ))
+          )}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+function NumberInput({ value, onValueChange }: { value: number | null; onValueChange: (value: number | null) => void }) {
+  const [draft, setDraft] = useState(value === null ? "" : String(value))
+
+  useEffect(() => {
+    setDraft(value === null ? "" : String(value))
+  }, [value])
 
   return (
     <Input
@@ -286,29 +505,23 @@ function NumberInput({ value, onValueChange }: { value: number; onValueChange: (
 
         if (nextDraft === "") {
           setDraft("")
-          onValueChange(0)
+          onValueChange(null)
           return
         }
 
         const nextValue = Number(nextDraft)
         setDraft(nextDraft)
-        onValueChange(Number.isNaN(nextValue) ? 0 : nextValue)
-      }}
-      onBlur={() => {
-        if (draft === "") {
-          onValueChange(0)
-          setDraft("0")
-        }
+        onValueChange(Number.isNaN(nextValue) ? null : nextValue)
       }}
     />
   )
 }
 
-function CurrencyInput({ value, onValueChange }: { value: number; onValueChange: (value: number) => void }) {
-  const [draft, setDraft] = useState(value === 0 ? "" : formatRupiahInput(value))
+function CurrencyInput({ value, onValueChange }: { value: number | null; onValueChange: (value: number | null) => void }) {
+  const [draft, setDraft] = useState(value === null ? "" : formatRupiahInput(value))
 
   useEffect(() => {
-    setDraft(value === 0 ? "" : formatRupiahInput(value))
+    setDraft(value === null ? "" : formatRupiahInput(value))
   }, [value])
 
   return (
@@ -320,7 +533,7 @@ function CurrencyInput({ value, onValueChange }: { value: number; onValueChange:
         const digitsOnly = event.target.value.replace(/\D/g, "")
         if (!digitsOnly) {
           setDraft("")
-          onValueChange(0)
+          onValueChange(null)
           return
         }
 
@@ -347,12 +560,18 @@ function ReadOnlyField({ label, value }: { label: string; value: string }) {
 
 function ResultSection({
   result,
-  selectedManulifeOptionId,
-  onSelectManulifeOption,
+  jabatan,
+  masaKerja,
+  selectedManulifeNominal,
+  onChangeManulifeNominal,
+  onClearData,
 }: {
   result: CalculatorResult
-  selectedManulifeOptionId: string
-  onSelectManulifeOption: (value: string) => void
+  jabatan: string
+  masaKerja: number
+  selectedManulifeNominal: number
+  onChangeManulifeNominal: (value: number) => void
+  onClearData: () => void
 }) {
   const uangPesangonRow = {
     uraian: "1. Uang Pesangon",
@@ -411,17 +630,16 @@ function ResultSection({
     },
   ]
 
-  const hasManulifeSelection =
-    selectedManulifeOptionId !== "" &&
-    result.manulifeOptions.some((option) => option.optionId === selectedManulifeOptionId)
+  const manulifeRange = result.manulifeRange
+  const hasManulifeRange = manulifeRange !== null
 
   return (
     <Card>
       <CardHeader>
         <CardTitle>Perhitungan</CardTitle>
       </CardHeader>
-      <CardContent className="space-y-4">
-        <div className="space-y-2">
+      <CardContent className="space-y-6">
+        <div className="space-y-2 pt-1">
           <p className="text-sm font-semibold text-slate-800">Nilai Perhitungan</p>
           <div className="overflow-x-auto rounded-lg border border-[var(--border)]">
             <table className="min-w-full divide-y divide-[var(--border)] text-sm">
@@ -505,33 +723,53 @@ function ResultSection({
 
         <div className="space-y-2">
           <p className="text-sm font-semibold text-slate-800">Perhitungan Iuran Manulife</p>
+          <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3">
+            <p className="text-xs font-semibold text-blue-900">Informasi Iuran Manulife</p>
+            <ol className="mt-2 list-decimal space-y-1 pl-4 text-xs leading-relaxed text-blue-800">
+              <li>
+                Iuran Manulife hanya dari iuran perusahaan, untuk iuran dari masing-masing karyawan tidak termasuk dan dapat diambil keseluruhan.
+              </li>
+              <li>
+                Untuk pembayaran Manulife akan diperhitungkan pajak 5% (flat).
+              </li>
+            </ol>
+          </div>
           <div className="rounded-lg border border-[var(--border)] bg-white p-4">
-            <label className="flex flex-col gap-2">
-              <span className="text-sm font-medium text-slate-700">Pilih Opsi Iuran Manulife</span>
-              <select
-                className="h-10 w-full rounded-md border border-[var(--input)] bg-white px-3 text-sm text-[var(--foreground)] outline-none focus:border-[var(--ring)] focus:ring-2 focus:ring-[var(--ring)]/20 disabled:bg-slate-100"
-                value={selectedManulifeOptionId}
-                onChange={(event) => onSelectManulifeOption(event.target.value)}
-                disabled={result.manulifeOptions.length === 0}
-              >
-                <option value="">Pilih opsi iuran Manulife</option>
-                {result.manulifeOptions.map((option) => (
-                  <option key={option.optionId} value={option.optionId}>
-                    {option.optionName} - {formatCurrency(option.contributionNominal)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {!hasManulifeSelection ? (
-              <p className="mt-2 text-xs text-[var(--muted-foreground)]">
-                Pilih opsi iuran Manulife untuk menampilkan pengurang, pajak PPh21, dan hasil diterima.
+            {manulifeRange === null ? (
+              <p className="text-xl text-[var(--muted-foreground)]">
+                Nilai Manulife untuk jabatan {jabatan || "-"} dan masa kerja {Math.round(masaKerja)} tahun belum tercatat. Silakan hubungi HR.
               </p>
-            ) : null}
+            ) : (
+              <div className="space-y-3">
+                <p className="text-sm text-slate-700">
+                  Jabatan {manulifeRange.positionName} - Masa kerja {manulifeRange.masaKerja} tahun
+                </p>
+                <input
+                  className="w-full"
+                  type="range"
+                  min={manulifeRange.minContributionNominal}
+                  max={manulifeRange.maxContributionNominal}
+                  step={1}
+                  value={selectedManulifeNominal}
+                  onChange={(event) => onChangeManulifeNominal(Number(event.target.value))}
+                />
+                <label className="flex flex-col gap-2">
+                  <span className="text-sm font-medium text-slate-700">Nominal Iuran Manulife (Rp)</span>
+                  <CurrencyInput
+                    value={selectedManulifeNominal}
+                    onValueChange={(value) => onChangeManulifeNominal(value ?? 0)}
+                  />
+                </label>
+                <p className="text-xs text-[var(--muted-foreground)]">
+                  Min {formatCurrency(manulifeRange.minContributionNominal)} - Max {formatCurrency(manulifeRange.maxContributionNominal)}
+                </p>
+              </div>
+            )}
           </div>
         </div>
 
-        {hasManulifeSelection ? (
-          <div className="space-y-2">
+        {hasManulifeRange ? (
+          <div className="space-y-2 pt-1">
             <p className="text-sm font-semibold text-slate-800">Iuran Manulife</p>
             <div className="overflow-x-auto rounded-lg border border-[var(--border)]">
               <table className="min-w-full divide-y divide-[var(--border)] text-sm">
@@ -558,7 +796,7 @@ function ResultSection({
           </div>
         ) : null}
 
-        {hasManulifeSelection ? (
+        {hasManulifeRange ? (
           <div className="space-y-2">
             <p className="text-sm font-semibold text-slate-800">Simulasi Perhitungan PPh 21 Final (Uang Pesangon)</p>
             <div className="overflow-x-auto rounded-lg border border-[var(--border)]">
@@ -590,7 +828,7 @@ function ResultSection({
           </div>
         ) : null}
 
-        {hasManulifeSelection ? (
+        {hasManulifeRange ? (
           <div className="rounded-lg border border-[var(--border)] bg-white px-4 py-4">
             <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
               <p className="text-base font-semibold text-slate-800 md:text-xl">
@@ -603,6 +841,9 @@ function ResultSection({
           </div>
         ) : null}
 
+        <Button type="button" variant="danger" className="w-full" onClick={onClearData}>
+          Clear Data
+        </Button>
       </CardContent>
     </Card>
   )

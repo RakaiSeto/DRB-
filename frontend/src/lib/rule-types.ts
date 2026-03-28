@@ -9,10 +9,10 @@ export type RangeRule = {
 
 export type ManulifeRule = {
   id: RuleId
-  startYear: number
-  endYear: number
-  optionName: string
-  contributionNominal: number
+  positionName: string
+  masaKerja: number
+  minContributionNominal: number
+  maxContributionNominal: number
 }
 
 export type CalculatorInput = {
@@ -20,12 +20,14 @@ export type CalculatorInput = {
   tunjanganJabatan: number
   tunjanganMasaKerja: number
   masaKerja: number
+  jabatan: string
 }
 
 export type ManulifeEstimate = {
-  optionId: RuleId
-  optionName: string
-  contributionNominal: number
+  positionName: string
+  masaKerja: number
+  minContributionNominal: number
+  maxContributionNominal: number
 }
 
 export type Pph21BreakdownItem = {
@@ -44,8 +46,7 @@ export type CalculatorResult = {
   penggantianPerumahanPengobatan: number
   apresiasiPerusahaan: number
   subtotalHak: number
-  manulifeOptions: ManulifeEstimate[]
-  selectedManulifeOptionName: string | null
+  manulifeRange: ManulifeEstimate | null
   selectedManulifeNominal: number
   setelahManulife: number
   pph21Breakdown: Pph21BreakdownItem[]
@@ -54,4 +55,9 @@ export type CalculatorResult = {
 }
 
 export type EditableRangeRule = Omit<RangeRule, "id">
-export type EditableManulifeRule = Omit<ManulifeRule, "id">
+export type EditableManulifeRule = {
+  positionName: string
+  masaKerja: number
+  minContributionNominal: number
+  maxContributionNominal: number
+}

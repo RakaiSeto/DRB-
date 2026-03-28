@@ -20,15 +20,32 @@ export function getMultiplierByMasaKerja(rules: RangeRule[], masaKerja: number) 
 
 export function getManulifeOptionsByMasaKerja(
   rules: ManulifeRule[],
+  jabatan: string,
   masaKerja: number,
-): ManulifeEstimate[] {
-  return rules
-    .filter((rule) => rule.startYear <= masaKerja && masaKerja < rule.endYear)
-    .map((rule) => ({
-      optionId: rule.id,
-      optionName: rule.optionName,
-      contributionNominal: rule.contributionNominal,
-    }))
+): ManulifeEstimate | null {
+  const masaKerjaRounded = Math.round(masaKerja)
+  const normalizedPosition = jabatan.trim().toLowerCase()
+
+  if (normalizedPosition === "") {
+    return null
+  }
+
+  const rule = rules.find(
+    (item) =>
+      item.positionName.trim().toLowerCase() === normalizedPosition &&
+      item.masaKerja === masaKerjaRounded,
+  )
+
+  if (!rule) {
+    return null
+  }
+
+  return {
+    positionName: rule.positionName,
+    masaKerja: rule.masaKerja,
+    minContributionNominal: rule.minContributionNominal,
+    maxContributionNominal: rule.maxContributionNominal,
+  }
 }
 
 function calculateProgressivePph21(baseAmount: number): {
@@ -85,7 +102,7 @@ export function calculatePesangon(
   pesangonRules: RangeRule[],
   penghargaanRules: RangeRule[],
   manulifeRules: ManulifeRule[],
-  selectedManulifeOptionId?: string,
+  selectedManulifeNominal?: number,
 ): CalculatorResult {
   const upah = getUpah(input)
   const pesangonMultiplier = getMultiplierByMasaKerja(pesangonRules, input.masaKerja)
@@ -93,8 +110,9 @@ export function calculatePesangon(
     penghargaanRules,
     input.masaKerja,
   )
-  const manulifeOptions = getManulifeOptionsByMasaKerja(
+  const manulifeRange = getManulifeOptionsByMasaKerja(
     manulifeRules,
+    input.jabatan,
     input.masaKerja,
   )
 
@@ -109,13 +127,16 @@ export function calculatePesangon(
     penggantianPerumahanPengobatan +
     apresiasiPerusahaan
 
-  const selectedOption =
-    selectedManulifeOptionId === undefined || selectedManulifeOptionId === ""
-      ? null
-      : manulifeOptions.find((option) => option.optionId === selectedManulifeOptionId) ?? null
+  const selectedNominalRaw = selectedManulifeNominal ?? 0
+  const boundedManulifeNominal =
+    manulifeRange === null
+      ? 0
+      : Math.min(
+          Math.max(selectedNominalRaw, manulifeRange.minContributionNominal),
+          manulifeRange.maxContributionNominal,
+        )
 
-  const selectedManulifeNominal = selectedOption?.contributionNominal ?? 0
-  const setelahManulife = Math.max(subtotalHak - selectedManulifeNominal, 0)
+  const setelahManulife = Math.max(subtotalHak - boundedManulifeNominal, 0)
   const pph21Result = calculateProgressivePph21(setelahManulife)
   const pph21Value = pph21Result.totalTax
   const hasilDiterima = setelahManulife - pph21Value
@@ -129,9 +150,8 @@ export function calculatePesangon(
     penggantianPerumahanPengobatan,
     apresiasiPerusahaan,
     subtotalHak,
-    manulifeOptions,
-    selectedManulifeOptionName: selectedOption?.optionName ?? null,
-    selectedManulifeNominal,
+    manulifeRange,
+    selectedManulifeNominal: boundedManulifeNominal,
     setelahManulife,
     pph21Breakdown: pph21Result.breakdown,
     pph21Value,
