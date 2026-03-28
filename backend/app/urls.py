@@ -4,6 +4,7 @@ from api.views import home
 urlpatterns = [
     # path("admin/", admin.site.urls),
     path("api/", include("api.urls")),
+    path("pesangon_calculator/api/", include("api.urls")),
 ]
 
 urlpatterns += [
