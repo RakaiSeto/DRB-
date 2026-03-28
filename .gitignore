@@ -10,7 +10,7 @@ __pycache__/
 # Recommend using a tool like uv, which automatically adds .gitignore to .venv
 # Otherwise, uncomment one of the following lines
 # venv/
-# .venv/
+.venv/
 
 # Django-specific
 *.sqlite3
